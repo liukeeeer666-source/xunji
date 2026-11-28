@@ -1,0 +1,90 @@
+name: Build iOS Unsigned IPA (寻迹)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: 编译寻迹未签名 IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js 环境
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: 安装前端与 Capacitor 依赖
+        run: npm ci || npm install
+
+      - name: 编译 Web 资源
+        run: npm run build
+
+      - name: 生成并同步 Capacitor iOS 工程
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: 写入中文权限文案、地图跳转白名单与桌面图标
+        run: python3 scripts/configure-ios.py
+
+      - name: 检查 Xcode 环境并编译 Release App（无签名）
+        run: |
+          xcodebuild -version
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            echo "检测到 CocoaPods Workspace，执行 pod install..."
+            (cd ios/App && pod install)
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              build
+          else
+            echo "检测到 Capacitor 8 SPM 工程，直接使用 App.xcodeproj 编译..."
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              build
+          fi
+
+      - name: 打包生成未签名 .ipa 文件
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "未找到编译产物 App.app，列出目录排查："
+            find build/DerivedData -maxdepth 5
+            exit 1
+          fi
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/App.app
+          cd build/ipa
+          zip -qr ../XunJi-unsigned.ipa Payload
+          ls -lh ../XunJi-unsigned.ipa
+
+      - name: 上传 XunJi-unsigned.ipa 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: XunJi-unsigned-ipa
+          path: build/XunJi-unsigned.ipa
+          retention-days: 90

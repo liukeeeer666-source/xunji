@@ -1,0 +1,8 @@
+node_modules/
+dist/
+ios/
+.DS_Store
+*.log
+*.ipa
+*.zip
+.vite/
